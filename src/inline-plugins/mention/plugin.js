@@ -72,7 +72,7 @@ function normalizeResult(raw) {
  * @property {()=>HTMLElement|null|undefined} [renderLoading] Render custom loading content while fetching more results.
  */
 
-/** Create an immutable inline mention-widget definition.\n * @param {MentionV2Options} [options] Consumer-owned options snapshotted by the factory.\n * @returns {import('../../plugin-kit/types').InlinePluginDefinition<{id:string,name:string}>}\n */
+/** Create an immutable inline mention-widget definition.\n * @param {MentionV2Options} [options] Consumer-owned options snapshotted by the factory.\n * @returns {import('@shelamkoff/rector-model/plugin-kit/types').InlinePluginDefinition<{id:string,name:string}>}\n */
 export function createMentionPlugin(options={}){
   if(!options||typeof options!=='object'||Array.isArray(options))throw new TypeError('Mention options must be an object')
   const captured={...options}
