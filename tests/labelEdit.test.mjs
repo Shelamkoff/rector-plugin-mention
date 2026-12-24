@@ -6,9 +6,9 @@ import { decideMentionLabelEdit, mentionCharacterDeletion } from '../src/inline-
 const edit = (display, range, replacement, trigger = '@', current = {id:'member-1', name:'Alice'}) =>
   decideMentionLabelEdit({ trigger, current, display, range, replacement })
 
-test('editing authored label text preserves Mention identity and returns the local caret', () => {
+test('editing a mention returns literal text and the local caret without the former identity', () => {
   assert.deepEqual(edit('@Alice',{start:2,end:3},'ll'),
-    {kind:'update',data:{id:'member-1',name:'Allice'},caret:4})
+    {kind:'replace-text',text:'@Allice',caret:4})
 })
 
 test('removing the trigger converts the label to ordinary text without retaining identity', () => {
@@ -28,12 +28,12 @@ test('inserting plain text before a surviving trigger retires Mention identity',
 
 test('whitespace is meaningful author label content', () => {
   assert.deepEqual(edit('@Alice',{start:2,end:2},' '),
-    {kind:'update',data:{id:'member-1',name:'A lice'},caret:3})
+    {kind:'replace-text',text:'@A lice',caret:3})
 })
 
 test('a supplementary Unicode trigger is one code point but two UTF-16 units', () => {
   assert.deepEqual(edit('🌀Alice',{start:2,end:3},'', '🌀'),
-    {kind:'update',data:{id:'member-1',name:'lice'},caret:2})
+    {kind:'replace-text',text:'🌀lice',caret:2})
   assert.deepEqual(edit('🌀Alice',{start:0,end:2},'', '🌀'),
     {kind:'replace-text',text:'Alice',caret:0})
 })
@@ -71,5 +71,5 @@ test('result is detached from original payload and frozen', () => {
   const result=edit('@Alice',{start:1,end:2},'B','@',original)
   assert.equal(original.name,'Alice')
   assert.equal(Object.isFrozen(result),true)
-  assert.equal(Object.isFrozen(result.data),true)
+  assert.equal('data' in result,false)
 })

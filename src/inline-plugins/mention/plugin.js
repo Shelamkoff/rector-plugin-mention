@@ -87,6 +87,7 @@ export function createMentionPlugin(options={}){
     icon:ICON,
     styles:Object.freeze([STYLES_URL]),
     trigger,
+    allowSpacesInQuery:true,
     schema:mentionWidgetSchema,
     toText:data=>trigger+data.name,
     editing:Object.freeze({
@@ -221,7 +222,7 @@ export function createMentionPlugin(options={}){
         searchController=null
         clearTimer()
         loadingMore=false
-        retired?.abort()
+        retired?.abort(runtimeContext.signal.reason)
       }
       const clearAria=session=>{
         const anchor=session?.anchor
@@ -283,7 +284,6 @@ export function createMentionPlugin(options={}){
         const controller=new Ctor()
         rowController=controller
         const signal=controller.signal,session=activeSession
-        runtimeContext.signal.addEventListener('abort',()=>controller.abort(),{once:true,signal})
         surface.replaceChildren()
         if(signal.aborted)return
         if(items.length===0){
@@ -401,8 +401,6 @@ export function createMentionPlugin(options={}){
         const Ctor=runtimeContext.ownerDocument.defaultView?.AbortController??AbortController
         const controller=new Ctor()
         searchController=controller
-        const abort=()=>controller.abort(runtimeContext.signal.reason)
-        runtimeContext.signal.addEventListener('abort',abort,{once:true,signal:controller.signal})
         try{
           if(append){
             loadingMore=true
@@ -493,25 +491,23 @@ export function createMentionPlugin(options={}){
         })
       }
 
-      const unwrapMention=(entry,text,offset=0)=>{
+      const unwrapMention=(entry,text,offset=0,version=focusVersion)=>{
         close()
-        const span=entry.span
         entry.context.commitDomMutation(()=>{
           const node=runtimeContext.ownerDocument.createTextNode(text)
-          span.replaceWith(node)
-          setCaret(node,Math.min(offset,node.data.length))
+          entry.span.replaceWith(node)
+          if(version===focusVersion)setCaret(node,Math.min(offset,node.data.length))
         })
       }
 
-      const applyLabelDecision=(entry,decision)=>{
-        if(decision.kind==='remove')removeMention(entry)
-        else if(decision.kind==='replace-text')unwrapMention(entry,decision.text,decision.caret)
-        else{
-          // Publication can hand native focus to another field or control.
-          // Preserve that owner while retaining this accepted label update.
-          const version=focusVersion
-          entry.context.updateData(()=>decision.data)
-          startEditSession(entry,trigger+decision.data.name,decision.caret,version)
+      const applyLabelDecision=(entry,decision,version=focusVersion)=>{
+        if(decision.kind==='remove')return removeMention(entry)
+        // The text belongs to the field before the new search starts. Only
+        // choosing a result can attach an entity to this label again.
+        const field=fieldForSpan(entry.span)
+        unwrapMention(entry,decision.text,decision.caret,version)
+        if(!destroyed&&version===focusVersion&&decision.text.startsWith(trigger)){
+          runtimeContext.resumeTrigger?.(field,decision.text,decision.caret)
         }
       }
       const replaceLabelRange=(entry,text,start,end,value)=>{
@@ -631,7 +627,7 @@ export function createMentionPlugin(options={}){
         const atEnd=offset===text.length
         if(event.inputType==='insertText'&&typeof event.data==='string'
           &&native?.isCollapsed
-          &&(atStart||atEnd&&(!activeSession?.editEntry||/\s/.test(event.data)))){
+          &&(atStart||atEnd&&activeSession?.editEntry!==entry)){
           close()
           return
         }
@@ -711,7 +707,7 @@ export function createMentionPlugin(options={}){
           (event.inputType==='insertText'||event.inputType==='insertCompositionText')
           &&typeof event.data==='string'
         ){
-          if(atStart||atEnd&&!activeSession?.editEntry){
+          if(atStart||atEnd&&activeSession?.editEntry!==entry){
             event.preventDefault()
             entry.context.commitDomMutation(()=>{
               const node=runtimeContext.ownerDocument.createTextNode(event.data)
@@ -726,11 +722,11 @@ export function createMentionPlugin(options={}){
           return
         }
 
-        if(event.inputType==='insertLineBreak'||event.inputType==='insertParagraph'){
-          if(activeSession?.editEntry===entry&&items.length){
-            event.preventDefault()
-            commitSelected()
-          }
+        if((event.inputType==='insertLineBreak'||event.inputType==='insertParagraph')
+          &&activeSession?.editEntry===entry){
+          event.preventDefault()
+          if(items.length)commitSelected()
+          else unwrapMention(entry,text,offset)
         }
       }
 
@@ -750,11 +746,11 @@ export function createMentionPlugin(options={}){
       const schedule=session=>{
         const epoch=++scheduleEpoch
         popupHandle?.close()
-        if(destroyed||scheduleEpoch!==epoch)return
+        if(destroyed||runtimeContext.signal.aborted||scheduleEpoch!==epoch)return
         abortSearch()
         retireRows()
         activeSession=session
-        query=session.query
+        query=session.query.replace(/\u00a0/g,' ')
         items=[]
         selected=0
         cursor=null
@@ -820,7 +816,12 @@ export function createMentionPlugin(options={}){
           commitSelected()
           return 'handled'
         }
-        if(event.key==='Escape'){
+        if(event.key==='Escape'||event.key==='Enter'){
+          if(session.editEntry){
+            const entry=session.editEntry
+            unwrapMention(entry,entry.span.textContent??'',caretOffsetInSpan(entry)??0)
+            return 'handled'
+          }
           session.cancel()
           close(session)
           return 'handled'
@@ -828,6 +829,10 @@ export function createMentionPlugin(options={}){
         return 'pass'
       }
 
+      // One lifetime listener owns the current timer, search and rows. Completed
+      // requests must not stay subscribed until the editor is destroyed.
+      const onAbort=()=>close()
+      runtimeContext.signal.addEventListener('abort',onAbort,{once:true})
       runtimeContext.ownerDocument.addEventListener('focusin',onFocusIn,{
         capture:true,signal:runtimeContext.signal,
       })
@@ -863,13 +868,9 @@ export function createMentionPlugin(options={}){
           return
         }
         const text=entry.span.textContent??'',offset=caretOffsetInSpan(entry)??text.length
-        if(text.startsWith(trigger)){
-          if(task.commit(current=>({...current,name:text.slice(trigger.length)})))startEditSession(entry,text,offset,version)
-        }else{
-          task.cancel()
-          if(text)unwrapMention(entry,text,offset)
-          else removeMention(entry)
-        }
+        task.cancel()
+        if(text===trigger+entry.context.getData().name)return
+        applyLabelDecision(entry,text?{kind:'replace-text',text,caret:offset}:{kind:'remove'},version)
       }
       runtimeContext.ownerDocument.addEventListener('compositionend',event=>{
         const session=compositionSession
@@ -949,6 +950,7 @@ export function createMentionPlugin(options={}){
                 task.cancel()
               }
               project(data)
+              if(value&&activeSession?.editEntry===entry)close(activeSession)
             },
             focus(){if(!dead&&!readOnly)span.focus()},
             destroy(){
@@ -974,6 +976,7 @@ export function createMentionPlugin(options={}){
         },
         destroy(){
           destroyed=true
+          runtimeContext.signal.removeEventListener('abort',onAbort)
           try{runtimeContext.ownerDocument.removeEventListener('focusin',onFocusIn,{capture:true})}catch{}
           compositionSession?.task.cancel()
           compositionSession=null

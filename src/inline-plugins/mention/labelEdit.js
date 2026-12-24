@@ -1,7 +1,7 @@
 // @ts-check
 
 /** @typedef {{trigger:string,current:Readonly<{id:string,name:string}>,display:string,range:Readonly<{start:number,end:number}>,replacement:string}} MentionLabelEdit */
-/** @typedef {{kind:'update',data:{id:string,name:string},caret:number}|{kind:'remove',caret:0}|{kind:'replace-text',text:string,caret:number}} MentionLabelDecision */
+/** @typedef {{kind:'remove',caret:0}|{kind:'replace-text',text:string,caret:number}} MentionLabelDecision */
 
 /** True when an offset lies inside a UTF-16 surrogate pair.
  * @param {string} text
@@ -57,12 +57,6 @@ export function decideMentionLabelEdit({ trigger, current, display, range, repla
   const next = display.slice(0, range.start) + replacement + display.slice(range.end)
   const caret = range.start + replacement.length
   if (!next) return Object.freeze({ kind: /** @type {'remove'} */ ('remove'), caret: /** @type {0} */ (0) })
-  if (!next.startsWith(trigger)) {
-    return Object.freeze({ kind: /** @type {'replace-text'} */ ('replace-text'), text: next, caret })
-  }
-  return Object.freeze({
-    kind: /** @type {'update'} */ ('update'),
-    data: Object.freeze({ id: current.id, name: next.slice(trigger.length) }),
-    caret,
-  })
+  // Only selection from the results can associate an entity with the new label.
+  return Object.freeze({ kind: /** @type {'replace-text'} */ ('replace-text'), text: next, caret })
 }
