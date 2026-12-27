@@ -83,6 +83,29 @@ test('read-only retires an open edit search and prevents late rows from becoming
   assert.equal(widget.element.textContent, '@Ad')
 })
 
+test('failed searches are reported separately from empty and canceled searches', async t => {
+  const warning = t.mock.method(console, 'warn', () => {})
+  const { document, edit, tick, pending } = editor(t)
+  const status = () => document.querySelector('[role=status]')?.textContent
+  await edit('Ad')
+  pending[0].reject(new Error('offline'))
+  await tick()
+  assert.equal(status(), 'Could not load mentions')
+  assert.equal(warning.mock.callCount(), 1)
+  await edit('Ada')
+  pending[1].resolve([])
+  await tick()
+  assert.equal(status(), 'No results')
+  await edit('Ab')
+  await edit('Abc')
+  assert.equal(pending[2].signal.aborted, true)
+  pending[2].reject(new Error('canceled'))
+  pending[3].resolve([])
+  await tick()
+  assert.equal(status(), 'No results')
+  assert.equal(warning.mock.callCount(), 1)
+})
+
 test('paging an edited mention retries a failed page and ignores stale choices after committing', async t => {
   const { field, document, window, widget, edit, tick, pending, selected, current } = editor(t)
   const key = key => {
@@ -99,6 +122,7 @@ test('paging an edited mention retries a failed page and ignores stale choices a
   assert.equal(pending[1].cursor, 'page-2')
   pending[1].reject(new Error('offline'))
   await tick()
+  assert.equal(document.querySelector('[role=status]').textContent, 'Could not load mentions')
   assert.match(document.querySelector('[role=listbox]').textContent, /Ada/)
   assert.equal(key('ArrowDown'), true)
   assert.equal(pending[2].cursor, 'page-2')

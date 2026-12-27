@@ -151,6 +151,7 @@ export function createMentionPlugin(options={}){
       let searchController=null
       let timer=null
       let loadingMore=false
+      let searchFailed=false
       let compositionSession=null
       let rowController=null
       let focusVersion=0
@@ -264,6 +265,7 @@ export function createMentionPlugin(options={}){
         selected=0
         cursor=null
         query=''
+        searchFailed=false
         clearAria(session)
         const handle=popupHandle
         const closingPopup=popup
@@ -286,6 +288,15 @@ export function createMentionPlugin(options={}){
         const signal=controller.signal,session=activeSession
         surface.replaceChildren()
         if(signal.aborted)return
+        if(searchFailed){
+          const failure=runtimeContext.ownerDocument.createElement('div')
+          failure.className='oe-mention-item oe-mention-no-results'
+          failure.setAttribute('role','status')
+          failure.textContent=runtimeContext.t('searchError','Could not load mentions')
+          if(signal.aborted)return
+          surface.appendChild(failure)
+          if(!items.length){syncAria();return}
+        }
         if(items.length===0){
           const text=snapshot.noResultsText??runtimeContext.t('noResults','No results')
           const custom = renderOptionalRow(() => snapshot.renderNoResults?.(text))
@@ -391,6 +402,7 @@ export function createMentionPlugin(options={}){
       const load=async(nextPageUrl=null,append=false)=>{
         const session=activeSession
         if(!session||destroyed)return
+        searchFailed=false
         if(typeof snapshot.searchFunction!=='function'){
           items=[]
           cursor=null
@@ -415,8 +427,11 @@ export function createMentionPlugin(options={}){
           cursor=normalized.cursor
           selected=Math.min(selected,Math.max(0,items.length-1))
           render()
-        }catch{
+        }catch(error){
           if(!controller.signal.aborted&&session===activeSession){
+            try { console.warn('[Rector Mention] Search failed',error) } catch {}
+            if(controller.signal.aborted||session!==activeSession)return
+            searchFailed=true
             if(!append){
               items=[]
               cursor=null
@@ -424,8 +439,10 @@ export function createMentionPlugin(options={}){
             render()
           }
         }finally{
-          if(searchController===controller)searchController=null
-          if(activeSession===session)loadingMore=false
+          if(searchController===controller){
+            searchController=null
+            loadingMore=false
+          }
         }
       }
 
