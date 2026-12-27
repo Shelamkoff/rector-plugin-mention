@@ -1,6 +1,6 @@
 {
   "name": "@shelamkoff/rector-plugin-mention",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "type": "module",
   "license": "MIT",
   "files": [
@@ -32,7 +32,7 @@
     "./styles.css": "./src/styles/inline-plugins/mention.css"
   },
   "dependencies": {
-    "@shelamkoff/rector-model": "2.0.1"
+    "@shelamkoff/rector-model": "2.0.2"
   },
   "devDependencies": {
     "jsdom": "27.4.0"
