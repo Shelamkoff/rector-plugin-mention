@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import { createMentionPlugin } from '@shelamkoff/rector-plugin-mention'
 
-function editor(t, options = {}) {
+function editor(t, options = {}, authority = {}) {
   const { window } = new JSDOM('<p contenteditable="true"></p>', { pretendToBeVisual: true })
   const { document } = window
   window.HTMLElement.prototype.scrollIntoView = () => {}
@@ -34,7 +34,7 @@ function editor(t, options = {}) {
     },
   })
   const widget = runtime.create('m', data, {
-    blockId: 'p', fieldKey: 'text', isReadOnly: () => false,
+    blockId: 'p', fieldKey: 'text', signal: lifetime.signal, isReadOnly: () => false,
     getData: () => data,
     beginTask() {
       const controller = new window.AbortController()
@@ -51,6 +51,7 @@ function editor(t, options = {}) {
     },
     updateData(change) { data = change(data); widget.update(data) },
     commitDomMutation(change) { change() },
+    ...authority,
   })
   widget.element.dataset.inlinePlugin = 'mention'
   field.append(widget.element)
@@ -63,6 +64,24 @@ function editor(t, options = {}) {
     await tick()
   }
   return { window, document, field, widget, tick, pending, selected, resumed, edit, current: () => data }
+}
+
+for (const state of ['read-only', 'revoked']) {
+  test('a ' + state + ' edit cannot report a successful mention selection', async t => {
+    let unavailable = false, writes = 0
+    const { document, pending, selected, edit, tick, current } = editor(t, {}, {
+      isReadOnly: () => state === 'read-only' && unavailable,
+      updateData() { writes++ }, // A revoked occurrence silently skips the producer.
+    })
+    await edit('Ad')
+    pending[0].resolve([{ id: 2, name: 'Adam' }])
+    await tick()
+    unavailable = true
+    document.querySelector('[role=option]').click()
+    assert.deepEqual(selected, [])
+    assert.deepEqual(current(), { id: 'm', name: 'Ad' })
+    assert.equal(writes, state === 'read-only' ? 0 : 1)
+  })
 }
 
 test('read-only retires an open edit search and prevents late rows from becoming selectable', async t => {
@@ -104,6 +123,30 @@ test('failed searches are reported separately from empty and canceled searches',
   await tick()
   assert.equal(status(), 'No results')
   assert.equal(warning.mock.callCount(), 1)
+})
+
+test('navigating mentions keeps the page loading status until the new options arrive', async t => {
+  const { field, document, window, edit, tick, pending } = editor(t)
+  const key = key => field.dispatchEvent(new window.KeyboardEvent('keydown', { bubbles: true, cancelable: true, key }))
+  const status = () => document.querySelector('[role=status]')?.textContent
+  await edit('Ad')
+  pending[0].resolve({ items: [{ id: 1, name: 'Ada' }, { id: 2, name: 'Adam' }], nextPageUrl: 'page-2' })
+  await tick()
+  key('ArrowDown')
+  key('ArrowDown')
+  assert.equal(pending[1].cursor, 'page-2')
+  assert.equal(status(), 'Loading...')
+  key('ArrowUp')
+  assert.match(document.querySelector('[aria-selected=true]').textContent, /Ada/)
+  assert.equal(status(), 'Loading...')
+  key('ArrowDown')
+  key('ArrowDown')
+  assert.equal(pending.length, 2)
+  assert.equal(document.querySelectorAll('[role=status]').length, 1)
+  pending[1].resolve([{ id: 3, name: 'Adrian' }])
+  await tick()
+  assert.equal(status(), undefined)
+  assert.equal(document.querySelectorAll('[role=option]').length, 3)
 })
 
 test('paging an edited mention retries a failed page and ignores stale choices after committing', async t => {
